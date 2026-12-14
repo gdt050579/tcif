@@ -1,7 +1,7 @@
 use EnumBitFlags::EnumBitFlags;
 
 #[EnumBitFlags(bits = 8)]
-#[derive(Hash)]
+#[derive(Hash, Ord, PartialOrd)]
 pub enum CellAttribute {
     /// Bold / increased intensity.
     Bold = 0x0001,
@@ -19,12 +19,12 @@ pub enum CellAttribute {
     StrikeThrough = 0x0040, 
 }
 
-#[derive(Copy,Clone, Eq, PartialEq, Hash)]
+#[derive(Copy,Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum CellColor {
     Index16(u8),
     RGB(u8,u8,u8)
 }
-#[derive(Copy, Clone, Eq, PartialEq, Hash)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct Cell {
     character: Option<char>,
     foreground: Option<CellColor>,

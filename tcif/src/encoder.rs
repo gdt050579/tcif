@@ -146,7 +146,16 @@ fn encode_colors(fore: Option<CellColor>, back: Option<CellColor>, flags: TCIFFl
         output.push(f | b);
     }
 }
+fn hashset_to_vec(set: &HashSet<Cell>) -> Vec<Cell> {
+    let mut vec = Vec::new();
+    for entry in set {
+        vec.push(*entry);
+    }
+    vec.sort();
+    vec
+}
 fn encode_with_table_colors_attributes_characters(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    let table = hashset_to_vec(table);
     for entry in table {
         encode_character(entry.character().unwrap_or(0 as char), output);
         encode_colors(entry.foreground(), entry.background(), flg, output);
@@ -155,6 +164,7 @@ fn encode_with_table_colors_attributes_characters(cells: &[Cell], table: &HashSe
     // encode the rest of the cell
 }
 fn encode_with_table_colors_attributes(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    let table = hashset_to_vec(table);
     for entry in table {
         encode_colors(entry.foreground(), entry.background(), flg, output);
         output.push(entry.attribute().get_value());
@@ -162,6 +172,7 @@ fn encode_with_table_colors_attributes(cells: &[Cell], table: &HashSet<Cell>, fl
     // encode the rest of the cell
 }
 fn encode_with_table_colors(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    let table = hashset_to_vec(table);
     for entry in table {
         encode_colors(entry.foreground(), entry.background(), flg, output);
     }
