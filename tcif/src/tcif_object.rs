@@ -1,9 +1,9 @@
-use crate::CellInfo;
+use crate::Cell;
 
 pub struct TCIFObject {
     width: u16,
     height: u16,
-    data: Vec<CellInfo>
+    data: Vec<Cell>
 }
 impl TCIFObject {
     #[inline(always)]
@@ -15,11 +15,11 @@ impl TCIFObject {
         self.height
     }
     #[inline(always)]
-    pub fn data(&self) -> &[CellInfo] {
+    pub fn data(&self) -> &[Cell] {
         &self.data
     }
     #[inline(always)]
-    pub fn cell(&self, x: u16, y: u16) -> Option<&CellInfo> {
+    pub fn cell(&self, x: u16, y: u16) -> Option<&Cell> {
         if x >= self.width || y >= self.height {
             None
         } else {
@@ -27,11 +27,22 @@ impl TCIFObject {
         }
     }
     #[inline(always)]
-    pub fn cell_mut(&mut self, x: u16, y: u16) -> Option<&mut CellInfo> {
+    pub fn cell_mut(&mut self, x: u16, y: u16) -> Option<&mut Cell> {
         if x >= self.width || y >= self.height {
             None
         } else {
             Some(&mut self.data[y as usize * self.width as usize + x as usize])
         }
+    }
+    #[inline(always)]
+    pub fn reset(&mut self, width: u16, height: u16, fill: Cell) {
+        self.width = width;
+        self.height = height;
+        self.data.resize(width as usize * height as usize, Cell::default());
+        self.data.fill(fill);
+    }
+    #[inline(always)]
+    pub fn clear(&mut self, fill: Cell) {
+        self.data.fill(fill);
     }
 }

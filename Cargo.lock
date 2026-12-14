@@ -3,5 +3,14 @@
 version = 4
 
 [[package]]
+name = "EnumBitFlags"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbad7119824e9323dc00892f5be72ebb5d04b2ef1ab1633e22f3751bf3d117f6"
+
+[[package]]
 name = "tcif"
 version = "0.0.0"
+dependencies = [
+ "EnumBitFlags",
+]
