@@ -2,7 +2,7 @@ use crate::Cell;
 use crate::CellAttribute;
 use crate::CellColor;
 use crate::TCIFObject;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use EnumBitFlags::EnumBitFlags;
 
 #[EnumBitFlags(bits = 8)]
@@ -21,15 +21,14 @@ Header:
 - 2 bytes: version (current version is 1)
 - 2 bytes: width
 - 2 bytes: height
-- 2 bytes: FLAGS
+- 1 byte : FLAGS
         * 0x0001 - has attributes (at least one cell has atributes)
         * 0x0002 - has RGB colors (at least one cell has RGB colors)
         * 0x0004 - has TRANSPARENT colors (at least one cell has None for foreground or background)
-        * 0x0008 + 0x0010 - has TABLE (max 256 entries) as follows:
-            - 8 = TABLE WITH COLORS ONLYE
-            - 16 = TABLE WITH COLORS AND ATTRIBUTES
-            - 24 = TABLE WITH COLORS, ATTRIBUTES and CHARACTERS
-- 1 byte: TABLE_SIZE (0) if no table is being used
+        * 0x0008 - TABLE WITH COLORS ONLYE
+        * 0x0010 - TABLE WITH COLORS AND ATTRIBUTES
+        * 0x0020 - TABLE WITH COLORS, ATTRIBUTES and CHARACTERS
+- 1 byte: TABLE_SIZE (0 if no table is being used)
 - TABLE (with several entries - based on the flags)
     - COLORS ONLY: sequance of colors
     - COLORS AND ATTRIBUTES: sequance of (color, attribute), where attribute is 1 byte long
@@ -42,34 +41,68 @@ const TCIF_VERSION: u16 = 1;
 const NO_COLOR: u8 = 0xFF;
 const RGB_COLOR: u8 = 0xFE;
 
-fn analyze(cells: &[Cell]) {
-    let mut transparent = false;
-    let mut rgb = false;
-    let mut attr = false;
-    let mut table_colors = HashMap::new();
-    let mut table_colors_attr = HashMap::new();
-    let mut table_colors_attr_chars = HashMap::new();
-    for c in cells {
-        attr |= !c.attribute().is_empty();
-        transparent |= c.background().is_none();
-        transparent |= c.foreground().is_none();
-        if let Some(color) = c.foreground() {
-            rgb |= matches!(color, CellColor::RGB(_, _, _));
+struct CellAnalysis {
+    table_colors: HashSet<Cell>,
+    table_colors_attr: HashSet<Cell>,
+    table_colors_attr_chars: HashSet<Cell>,
+    flags: TCIFFlags,
+}
+impl CellAnalysis {
+    fn from_cells(cells: &[Cell]) -> Self {
+        let mut transparent = false;
+        let mut rgb = false;
+        let mut attr = false;
+        let mut table_colors = HashSet::new();
+        let mut table_colors_attr = HashSet::new();
+        let mut table_colors_attr_chars = HashSet::new();
+        for c in cells {
+            attr |= !c.attribute().is_empty();
+            transparent |= c.background().is_none();
+            transparent |= c.foreground().is_none();
+            if let Some(color) = c.foreground() {
+                rgb |= matches!(color, CellColor::RGB(_, _, _));
+            }
+            if let Some(color) = c.background() {
+                rgb |= matches!(color, CellColor::RGB(_, _, _));
+            }
+            let mut key = *c;
+            if table_colors_attr_chars.len() < 256 {
+                table_colors_attr_chars.insert(key);
+            }
+            key.set_character(' ');
+            if table_colors_attr.len() < 256 {
+                table_colors_attr.insert(key);
+            }
+            key.set_attribute(CellAttribute::None);
+            if table_colors.len() < 256 {
+                table_colors.insert(key);
+            }
         }
-        if let Some(color) = c.background() {
-            rgb |= matches!(color, CellColor::RGB(_, _, _));
+        // clear tables largen than 255
+        if table_colors_attr_chars.len() > 255 {
+            table_colors_attr_chars.clear();
         }
-        let mut key = *c;
-        if table_colors_attr_chars.len() < 256 {
-            table_colors_attr_chars.entry(key).and_modify(|count| *count += 1).or_insert(1);
+        if table_colors_attr.len() > 255 {
+            table_colors_attr.clear();
         }
-        key.set_character(' ');
-        if table_colors_attr.len() < 256 {  
-            table_colors_attr.entry(key).and_modify(|count| *count += 1).or_insert(1);
+        if table_colors.len() > 255 {
+            table_colors.clear();
         }
-        key.set_attribute(CellAttribute::None);
-        if table_colors.len() < 256 {
-            table_colors.entry(key).and_modify(|count| *count += 1).or_insert(1);
+        let mut flg = TCIFFlags::None;
+        if attr {
+            flg |= TCIFFlags::HasAttributes;
+        }
+        if rgb {
+            flg |= TCIFFlags::HasRGBColors;
+        }
+        if transparent {
+            flg |= TCIFFlags::HasTransparentColors;
+        }
+        Self {
+            table_colors,
+            table_colors_attr,
+            table_colors_attr_chars,
+            flags: flg,
         }
     }
 }
@@ -113,6 +146,30 @@ fn encode_colors(fore: Option<CellColor>, back: Option<CellColor>, flags: TCIFFl
         output.push(f | b);
     }
 }
+fn encode_with_table_colors_attributes_characters(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    for entry in table {
+        encode_character(entry.character().unwrap_or(0 as char), output);
+        encode_colors(entry.foreground(), entry.background(), flg, output);
+        output.push(entry.attribute().get_value());
+    }
+    // encode the rest of the cell
+}
+fn encode_with_table_colors_attributes(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    for entry in table {
+        encode_colors(entry.foreground(), entry.background(), flg, output);
+        output.push(entry.attribute().get_value());
+    }
+    // encode the rest of the cell
+}
+fn encode_with_table_colors(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    for entry in table {
+        encode_colors(entry.foreground(), entry.background(), flg, output);
+    }
+    // encode the rest of the cell
+}
+fn encode_no_table(cells: &[Cell], flg: TCIFFlags, output: &mut Vec<u8>) {
+    // encode the rest of the cell
+}
 pub fn encode_into(object: &TCIFObject, output: &mut Vec<u8>) {
     output.clear();
     output.reserve(256);
@@ -127,7 +184,61 @@ pub fn encode_into(object: &TCIFObject, output: &mut Vec<u8>) {
     // height
     output.push((object.height() & 0xFF) as u8);
     output.push((object.height() >> 8) as u8);
-    // flags
+    // flags & table
+    let analysis = CellAnalysis::from_cells(object.data());
+    let flg = analysis.flags;
+    output.push(0); // flags (wil be overwritten later)
+    output.push(0); // table size (wil be overwritten later)
+    let current_size = output.len();
+    let mut minsize = usize::MAX;
+    let mut table_type = TCIFFlags::None;
+    if !analysis.table_colors_attr_chars.is_empty() {
+        encode_with_table_colors_attributes_characters(object.data(), &analysis.table_colors_attr_chars, flg, output);
+        if output.len() < minsize {
+            minsize = output.len();
+            table_type = TCIFFlags::HasTableColorsAttributesAndCharacters;
+        }
+        output.truncate(current_size);
+    }
+    if !analysis.table_colors_attr.is_empty() {
+        encode_with_table_colors_attributes(object.data(), &analysis.table_colors_attr, flg, output);
+        if output.len() < minsize {
+            minsize = output.len();
+            table_type = TCIFFlags::HasTableColorsAndAttributes;
+        }
+        output.truncate(current_size);
+    }
+    if !analysis.table_colors.is_empty() {
+        encode_with_table_colors(object.data(), &analysis.table_colors, flg, output);
+        if output.len() < minsize {
+            minsize = output.len();
+            table_type = TCIFFlags::HasTableColorsOnly;
+        }
+        output.truncate(current_size);
+    }
+    // attempt no table encoding
+    encode_no_table(object.data(), flg, output);
+    if output.len() < minsize {
+        table_type = TCIFFlags::None;
+    }
+    output.truncate(current_size);
+    output[10] = (flg | table_type).get_value();
+    if table_type == TCIFFlags::None {
+        output[11] = 0;
+        encode_no_table(object.data(), flg, output);
+    }
+    if table_type == TCIFFlags::HasTableColorsOnly {
+        output[11] = analysis.table_colors.len() as u8;
+        encode_with_table_colors(object.data(), &analysis.table_colors, flg, output);
+    }
+    if table_type == TCIFFlags::HasTableColorsAndAttributes {
+        output[11] = analysis.table_colors_attr.len() as u8;
+        encode_with_table_colors_attributes(object.data(), &analysis.table_colors_attr, flg, output);
+    }
+    if table_type == TCIFFlags::HasTableColorsAttributesAndCharacters {
+        output[11] = analysis.table_colors_attr_chars.len() as u8;
+        encode_with_table_colors_attributes_characters(object.data(), &analysis.table_colors_attr_chars, flg, output);
+    }
 }
 pub fn encode(object: &TCIFObject) -> Vec<u8> {
     let mut output = Vec::new();
