@@ -1,6 +1,6 @@
 [package]
 name = "tcif"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
 authors = ["Gavrilut Dragos <gavrilut.dragos@gmail.com>"]
 description = "TCIF - Terminal Cell Image Format: a compact binary format for character-cell images (work in progress)"
