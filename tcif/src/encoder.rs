@@ -31,8 +31,8 @@ Header:
 - 1 byte: TABLE_SIZE (0 if no table is being used)
 - TABLE (with several entries - based on the flags)
     - COLORS ONLY: sequance of colors
-    - COLORS AND ATTRIBUTES: sequance of (color, attribute), where attribute is 1 byte long
-    - COLORS, ATTRIBUTES AND CHARACTERS: sequance of (character (utf8), color, attribute), where attribute is 1 byte long
+    - COLORS AND ATTRIBUTES: sequance of (color, attribute), where attribute is 1 byte long and present only if HasAttributes (0x0001) is set
+    - COLORS, ATTRIBUTES AND CHARACTERS: sequance of (character (utf8), color, attribute), where attribute is 1 byte long and present only if HasAttributes (0x0001) is set
 - CELLS (RLE encoded)
 */
 
@@ -227,21 +227,27 @@ fn table_index(table: &[Cell], key: &Cell) -> u8 {
     table.binary_search(key).expect("cell not found in table") as u8
 }
 fn encode_with_table_colors_attributes_characters(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    let has_attr = flg.contains_one(TCIFFlags::HasAttributes);
     let table = hashset_to_vec(table);
     for entry in &table {
         encode_character(entry.character().unwrap_or(0 as char), output);
         encode_colors(entry.foreground(), entry.background(), flg, output);
-        output.push(entry.attribute().get_value());
+        if has_attr {
+            output.push(entry.attribute().get_value());
+        }
     }
     encode_cells(cells, output, |c, output| {
         output.push(table_index(&table, c));
     });
 }
 fn encode_with_table_colors_attributes(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    let has_attr = flg.contains_one(TCIFFlags::HasAttributes);
     let table = hashset_to_vec(table);
     for entry in &table {
         encode_colors(entry.foreground(), entry.background(), flg, output);
-        output.push(entry.attribute().get_value());
+        if has_attr {
+            output.push(entry.attribute().get_value());
+        }
     }
     encode_cells(cells, output, |c, out| {
         encode_character(c.character().unwrap_or('\0'), out);
