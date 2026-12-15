@@ -40,6 +40,8 @@ const TCIF_MAGIC: [u8; 4] = [b'T', b'C', b'I', b'F'];
 const TCIF_VERSION: u16 = 1;
 const NO_COLOR: u8 = 0xFF;
 const RGB_COLOR: u8 = 0xFE;
+const MAX_SHORT_COUNT: usize = 127;
+const MAX_COUNT: usize = 128 + 0xFFFF; // 65663
 
 struct CellAnalysis {
     table_colors: HashSet<Cell>,
@@ -153,6 +155,57 @@ fn hashset_to_vec(set: &HashSet<Cell>) -> Vec<Cell> {
     }
     vec.sort();
     vec
+}
+
+fn write_rle_count(output: &mut Vec<u8>, repeat: bool, count: usize) {
+    debug_assert!((1..=MAX_COUNT).contains(&count));
+    let rle_tag = if repeat { 0x80 } else { 0x00 };
+    if count <= MAX_SHORT_COUNT {
+        output.push(rle_tag | (count - 1) as u8);
+    } else {
+        output.push(rle_tag | 0x7F);
+        output.extend_from_slice(&((count - 128) as u16).to_le_bytes());
+    }
+}
+
+fn write_literal(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {
+    for chunk in cells.chunks(MAX_COUNT) {
+        write_rle_count(output, false, chunk.len());
+        for c in chunk {
+            write_cell(c, output);
+        }
+    }
+}
+fn encode_similar_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {}
+fn encode_differemt_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {}
+fn count_similar(cells: &[Cell], start: usize) -> usize {
+    let mut pos = start;
+    while (pos < cells.len()) && (cells[pos] == cells[start]) {
+        pos += 1;
+    }
+    pos
+}
+fn count_different(cells: &[Cell], start: usize) -> usize {
+    let mut pos = start + 1;
+    while (pos < cells.len()) && (cells[pos] != cells[pos - 1]) {
+        pos += 1;
+    }
+    pos
+}
+fn encode_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: impl Fn(&Cell, &mut Vec<u8>)) {
+    let len = cells.len();
+    let mut pos = 0;
+    while pos < len {
+        let sim = (pos + 1 < len) && (cells[pos] == cells[pos + 1]);
+        let count = if sim { count_similar(cells, pos) } else { count_different(cells, pos) };
+        let to_encode = &cells[pos..pos + count];
+        if sim {
+            encode_similar_cells(to_encode, output, &write_cell);
+        } else {
+            encode_differemt_cells(to_encode, output, &write_cell);
+        }
+        pos += count;
+    }
 }
 fn encode_with_table_colors_attributes_characters(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
     let table = hashset_to_vec(table);
