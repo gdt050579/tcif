@@ -237,6 +237,13 @@ mod encoder {
         if let Some(i) = d.cells.iter().zip(obj.data()).position(|(a, b)| a != b) {
             panic!("cell {i} differs after decoding (flags {:#04X})", d.flags);
         }
+        // the crate decoder must give the same result as the reference decoder
+        let decoded = crate::decode(&bytes).expect("crate decoder rejected encoder output");
+        assert_eq!(decoded.width(), obj.width());
+        assert_eq!(decoded.height(), obj.height());
+        if let Some(i) = decoded.data().iter().zip(obj.data()).position(|(a, b)| a != b) {
+            panic!("cell {i} differs after crate::decode (flags {:#04X})", d.flags);
+        }
         bytes
     }
 
@@ -772,5 +779,316 @@ mod encoder {
         }
         assert!(modes_seen[0], "no-table mode never selected");
         assert!(modes_seen[3], "full table mode never selected");
+    }
+}
+
+mod decoder {
+    //! Tests for the decoder: valid input is covered by the encoder tests (every encoder test
+    //! also decodes its output with `crate::decode`); these tests check reuse of memory and
+    //! that every kind of invalid input is rejected with the right error and never panics.
+
+    use crate::{decode, decode_into, encode, Cell, CellAttribute, CellColor, Error, TCIFObject};
+
+    fn cell(ch: char, fg: u8, bg: u8) -> Cell {
+        Cell::new(ch, CellColor::Index16(fg), CellColor::Index16(bg))
+    }
+    fn row(cells: &[Cell]) -> TCIFObject {
+        let mut obj = TCIFObject::new(cells.len() as u16, 1, Cell::default());
+        for (i, c) in cells.iter().enumerate() {
+            *obj.cell_mut(i as u16, 0).unwrap() = *c;
+        }
+        obj
+    }
+    fn same(a: &TCIFObject, b: &TCIFObject) -> bool {
+        a.width() == b.width() && a.height() == b.height() && a.data() == b.data()
+    }
+    /// header with the given flags / table size, followed by `rest`
+    fn file(width: u16, height: u16, flags: u8, table_size: u8, rest: &[u8]) -> Vec<u8> {
+        let mut v = b"TCIF".to_vec();
+        v.extend_from_slice(&[1, 0]);
+        v.extend_from_slice(&width.to_le_bytes());
+        v.extend_from_slice(&height.to_le_bytes());
+        v.push(flags);
+        v.push(table_size);
+        v.extend_from_slice(rest);
+        v
+    }
+    fn err(data: &[u8]) -> Error {
+        match decode(data) {
+            Ok(_) => panic!("invalid input was accepted: {data:02X?}"),
+            Err(e) => e,
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // valid input
+    // ------------------------------------------------------------------------------------
+    #[test]
+    fn decode_simple() {
+        // 'a' white on black, then 'b' repeated 3 times
+        let obj = decode(&file(4, 1, 0, 0, &[0x00, 0x61, 0x0F, 0x82, 0x62, 0x0F])).unwrap();
+        assert_eq!((obj.width(), obj.height()), (4, 1));
+        assert!(obj.data() == [cell('a', 15, 0), cell('b', 15, 0), cell('b', 15, 0), cell('b', 15, 0)]);
+    }
+
+    #[test]
+    fn decode_empty_image() {
+        let obj = decode(&file(0, 0, 0, 0, &[])).unwrap();
+        assert_eq!((obj.width(), obj.height()), (0, 0));
+        assert!(obj.data().is_empty());
+        let obj = decode(&file(10, 0, 0, 0, &[])).unwrap();
+        assert_eq!((obj.width(), obj.height()), (10, 0));
+    }
+
+    #[test]
+    fn decode_missing_character_and_transparency() {
+        // no character, transparent foreground, black background
+        let obj = decode(&file(1, 1, 0x04, 0, &[0x00, 0x00, 0xFF, 0x00])).unwrap();
+        let c = obj.data()[0];
+        assert_eq!(c.character(), None);
+        assert!(c.foreground().is_none());
+        assert!(c.background() == Some(CellColor::Index16(0)));
+    }
+
+    #[test]
+    fn decode_into_reuses_memory() {
+        let big = row(&vec![cell('x', 1, 2); 500]);
+        let small = row(&[cell('a', 3, 4), cell('b', 5, 6)]);
+        let mut out = TCIFObject::new(0, 0, Cell::default());
+
+        decode_into(&encode(&big), &mut out).unwrap();
+        assert!(same(&out, &big));
+        let ptr = out.data().as_ptr();
+
+        // smaller image: same buffer, new size
+        decode_into(&encode(&small), &mut out).unwrap();
+        assert!(same(&out, &small));
+        assert_eq!(out.data().as_ptr(), ptr, "decode_into reallocated for a smaller image");
+
+        // back to the bigger one: still fits in the existing memory
+        decode_into(&encode(&big), &mut out).unwrap();
+        assert!(same(&out, &big));
+        assert_eq!(out.data().as_ptr(), ptr, "decode_into reallocated although the memory was large enough");
+    }
+
+    #[test]
+    fn decode_into_and_decode_agree() {
+        let obj = row(&[cell('a', 1, 2).with_attribute(CellAttribute::Bold), cell('⤇', 3, 4), cell('a', 1, 2)]);
+        let bytes = encode(&obj);
+        let mut out = TCIFObject::new(3, 7, cell('z', 0, 0));
+        decode_into(&bytes, &mut out).unwrap();
+        assert!(same(&out, &decode(&bytes).unwrap()));
+        assert!(same(&out, &obj));
+    }
+
+    #[test]
+    fn decode_rgb_and_all_attributes() {
+        let obj = decode(&file(1, 1, 0x03, 0, &[0x00, 0x61, 0xFE, 1, 2, 3, 0xFE, 4, 5, 6, 0x7F])).unwrap();
+        let c = obj.data()[0];
+        assert!(c.foreground() == Some(CellColor::RGB(1, 2, 3)));
+        assert!(c.background() == Some(CellColor::RGB(4, 5, 6)));
+        assert_eq!(c.attribute().get_value(), 0x7F);
+    }
+
+    // ------------------------------------------------------------------------------------
+    // header errors
+    // ------------------------------------------------------------------------------------
+    #[test]
+    fn header_too_short() {
+        let valid = file(1, 1, 0, 0, &[0x00, 0x61, 0x0F]);
+        for len in 0..12 {
+            assert_eq!(err(&valid[..len]), Error::HeaderTooShort, "length {len}");
+        }
+    }
+
+    #[test]
+    fn invalid_magic() {
+        let mut data = file(1, 1, 0, 0, &[0x00, 0x61, 0x0F]);
+        data[0] = b'X';
+        assert_eq!(err(&data), Error::InvalidMagicNumber);
+    }
+
+    #[test]
+    fn unsupported_version() {
+        let mut data = file(1, 1, 0, 0, &[0x00, 0x61, 0x0F]);
+        data[4] = 2;
+        assert_eq!(err(&data), Error::UnsupportedVersion);
+        data[4] = 1;
+        data[5] = 1; // version 257
+        assert_eq!(err(&data), Error::UnsupportedVersion);
+    }
+
+    #[test]
+    fn reserved_flags() {
+        assert_eq!(err(&file(1, 1, 0x40, 0, &[0x00, 0x61, 0x0F])), Error::InvalidFlags);
+        assert_eq!(err(&file(1, 1, 0x80, 0, &[0x00, 0x61, 0x0F])), Error::InvalidFlags);
+    }
+
+    #[test]
+    fn more_than_one_table_type() {
+        assert_eq!(err(&file(1, 1, 0x18, 1, &[0x0F, 0x00, 0x61, 0x00])), Error::InvalidFlags);
+        assert_eq!(err(&file(1, 1, 0x28, 1, &[0x0F, 0x00, 0x00])), Error::InvalidFlags);
+        assert_eq!(err(&file(1, 1, 0x38, 1, &[0x0F, 0x00, 0x00])), Error::InvalidFlags);
+    }
+
+    #[test]
+    fn table_size_mismatch() {
+        // table flag but no entries
+        assert_eq!(err(&file(1, 1, 0x20, 0, &[0x00, 0x00])), Error::InvalidTableSize);
+        // entries but no table flag
+        assert_eq!(err(&file(1, 1, 0x00, 1, &[0x00, 0x61, 0x0F])), Error::InvalidTableSize);
+    }
+
+    // ------------------------------------------------------------------------------------
+    // data errors
+    // ------------------------------------------------------------------------------------
+    #[test]
+    fn every_truncation_is_rejected() {
+        // a file using every feature: table, RGB, transparency, attributes, UTF-8, long runs
+        let mut cells = Vec::new();
+        for i in 0..400 {
+            let mut c = Cell::new(['a', 'é', '⤇', '😀'][i % 4], CellColor::RGB(1, 2, 3), CellColor::Index16(4));
+            if i % 3 == 0 {
+                c.clear_background();
+            }
+            cells.push(c.with_attribute(CellAttribute::Underline));
+        }
+        cells.extend(vec![cell('-', 1, 1); 300]);
+        let bytes = encode(&row(&cells));
+        assert!(decode(&bytes).is_ok());
+        for len in 12..bytes.len() {
+            assert_eq!(err(&bytes[..len]), Error::UnexpectedEndOfData, "truncated at {len}");
+        }
+    }
+
+    #[test]
+    fn trailing_data() {
+        let mut data = encode(&row(&[cell('a', 1, 2)]));
+        data.push(0);
+        assert_eq!(err(&data), Error::TrailingData);
+        // empty image with extra bytes
+        assert_eq!(err(&file(0, 0, 0, 0, &[0x00])), Error::TrailingData);
+    }
+
+    #[test]
+    fn run_past_end() {
+        // repeat 3 cells in a 2-cell image
+        assert_eq!(err(&file(2, 1, 0, 0, &[0x82, 0x61, 0x0F])), Error::RunPastEnd);
+        // literal 2 cells in a 1-cell image
+        assert_eq!(err(&file(1, 1, 0, 0, &[0x01, 0x61, 0x0F, 0x62, 0x0F])), Error::RunPastEnd);
+        // extended count (128) in a 100-cell image
+        assert_eq!(err(&file(100, 1, 0, 0, &[0xFF, 0x00, 0x00, 0x61, 0x0F])), Error::RunPastEnd);
+    }
+
+    #[test]
+    fn invalid_color() {
+        // 0x10..=0xFD are not valid color bytes
+        for b in [0x10u8, 0x80, 0xFD] {
+            assert_eq!(err(&file(1, 1, 0x04, 0, &[0x00, 0x61, b, 0x00])), Error::InvalidColor, "fore {b:#04X}");
+            assert_eq!(err(&file(1, 1, 0x04, 0, &[0x00, 0x61, 0x00, b])), Error::InvalidColor, "back {b:#04X}");
+        }
+        // invalid color inside a table entry
+        assert_eq!(err(&file(1, 1, 0x0C, 1, &[0x20, 0x00, 0x00, 0x61, 0x00])), Error::InvalidColor);
+    }
+
+    #[test]
+    fn invalid_attribute() {
+        assert_eq!(err(&file(1, 1, 0x01, 0, &[0x00, 0x61, 0x0F, 0x80])), Error::InvalidAttribute);
+        // inside a table entry
+        assert_eq!(err(&file(1, 1, 0x21, 1, &[0x61, 0x0F, 0x80, 0x00, 0x00])), Error::InvalidAttribute);
+    }
+
+    #[test]
+    fn invalid_table_index() {
+        // full table with 1 entry, cell uses index 1
+        assert_eq!(err(&file(1, 1, 0x20, 1, &[0x61, 0x0F, 0x00, 0x01])), Error::InvalidTableIndex);
+        // colors + attributes table
+        assert_eq!(err(&file(1, 1, 0x10, 1, &[0x0F, 0x00, 0x61, 0x05])), Error::InvalidTableIndex);
+        // colors table
+        assert_eq!(err(&file(1, 1, 0x08, 1, &[0x0F, 0x00, 0x61, 0xFF])), Error::InvalidTableIndex);
+    }
+
+    #[test]
+    fn invalid_utf8() {
+        let bad: [&[u8]; 9] = [
+            &[0x80],                   // continuation byte without a lead byte
+            &[0xBF],                   // continuation byte without a lead byte
+            &[0xF8, 0x80, 0x80, 0x80], // 5-byte lead byte
+            &[0xC3, 0x41],             // lead byte followed by ASCII
+            &[0xC0, 0x80],             // overlong U+0000
+            &[0xC1, 0xBF],             // overlong U+007F
+            &[0xE0, 0x80, 0x80],       // overlong 3-byte form
+            &[0xED, 0xA0, 0x80],       // surrogate U+D800
+            &[0xF4, 0x90, 0x80, 0x80], // above U+10FFFF
+        ];
+        for seq in bad {
+            let mut rest = vec![0x00];
+            rest.extend_from_slice(seq);
+            rest.push(0x0F);
+            assert_eq!(err(&file(1, 1, 0, 0, &rest)), Error::InvalidCharacter, "{seq:02X?}");
+        }
+        // overlong 4-byte form
+        assert_eq!(err(&file(1, 1, 0, 0, &[0x00, 0xF0, 0x80, 0x80, 0x80, 0x0F])), Error::InvalidCharacter);
+    }
+
+    #[test]
+    fn valid_utf8_edges() {
+        // U+0080, U+07FF, U+0800, U+FFFF, U+10000, U+10FFFF
+        let chars = ['\u{80}', '\u{7FF}', '\u{800}', '\u{FFFF}', '\u{10000}', '\u{10FFFF}'];
+        let obj = row(&chars.iter().map(|&c| cell(c, 1, 2)).collect::<Vec<_>>());
+        assert!(same(&decode(&encode(&obj)).unwrap(), &obj));
+    }
+
+    #[test]
+    fn random_garbage_never_panics() {
+        // random bytes behind a valid header, and random corruption of a valid file
+        let mut seed: u64 = 0x1234_5678_9ABC_DEF0;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 24) as u8
+        };
+        let mut out = TCIFObject::new(0, 0, Cell::default());
+        for _ in 0..2000 {
+            let flags = next() & 0x3F;
+            let table = next() % 4;
+            let mut data = file(1 + (next() % 8) as u16, 1 + (next() % 4) as u16, flags, table, &[]);
+            for _ in 0..(next() % 64) {
+                data.push(next());
+            }
+            let _ = decode(&data);
+            let _ = decode_into(&data, &mut out);
+        }
+        let valid = encode(&row(&(0..200).map(|i| cell(['a', 'é', '⤇'][i % 3], (i % 16) as u8, 0)).collect::<Vec<_>>()));
+        for _ in 0..2000 {
+            let mut data = valid.clone();
+            let pos = 12 + (next() as usize * 7) % (data.len() - 12);
+            data[pos] = next();
+            let _ = decode(&data);
+        }
+    }
+
+    #[test]
+    fn error_messages() {
+        // every error has a readable message and works as std::error::Error
+        let e: Box<dyn std::error::Error> = Box::new(Error::RunPastEnd);
+        assert!(!e.to_string().is_empty());
+        for e in [
+            Error::HeaderTooShort,
+            Error::InvalidMagicNumber,
+            Error::UnsupportedVersion,
+            Error::InvalidFlags,
+            Error::InvalidTableSize,
+            Error::UnexpectedEndOfData,
+            Error::InvalidCharacter,
+            Error::InvalidColor,
+            Error::InvalidAttribute,
+            Error::InvalidTableIndex,
+            Error::RunPastEnd,
+            Error::TrailingData,
+        ] {
+            assert!(!e.to_string().is_empty());
+        }
     }
 }

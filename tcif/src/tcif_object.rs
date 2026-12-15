@@ -48,6 +48,18 @@ impl TCIFObject {
         self.data.resize(width as usize * height as usize, Cell::default());
         self.data.fill(fill);
     }
+    /// Sets the size without initializing the cells (used by the decoder, which overwrites every cell).
+    /// Reuses the existing memory when it is large enough.
+    #[inline(always)]
+    pub(crate) fn resize(&mut self, width: u16, height: u16) {
+        self.width = width;
+        self.height = height;
+        self.data.resize(width as usize * height as usize, Cell::default());
+    }
+    #[inline(always)]
+    pub(crate) fn data_mut(&mut self) -> &mut [Cell] {
+        &mut self.data
+    }
     #[inline(always)]
     pub fn clear(&mut self, fill: Cell) {
         self.data.fill(fill);

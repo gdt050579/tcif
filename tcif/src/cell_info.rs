@@ -32,6 +32,14 @@ pub struct Cell {
     attribute: CellAttribute,
 }
 impl Cell {
+    pub(crate) fn from_parts(character: Option<char>, foreground: Option<CellColor>, background: Option<CellColor>, attribute: CellAttribute) -> Self {
+        Self {
+            character,
+            foreground,
+            background,
+            attribute,
+        }
+    }
     pub fn new(character: char, foreground: CellColor, background: CellColor) -> Self {
         Self {
             character: Some(character),

@@ -10,7 +10,8 @@ pub use tcif_object::TCIFObject;
 pub use cell_info::{Cell, CellColor, CellAttribute};
 
 
-pub use encoder::encode;
-pub use decoder::decode;
+pub use error::Error;
+pub use encoder::{encode, encode_into};
+pub use decoder::{decode, decode_into};
 
 
