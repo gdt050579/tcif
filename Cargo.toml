@@ -3,6 +3,7 @@ resolver = "2"
 
 members = [
   "tcif",
+  "tcif_tool",
 ]
 
 [workspace.lints.clippy]

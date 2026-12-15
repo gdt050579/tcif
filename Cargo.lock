@@ -14,3 +14,10 @@ version = "0.0.0"
 dependencies = [
  "EnumBitFlags",
 ]
+
+[[package]]
+name = "tcif_tool"
+version = "0.1.0"
+dependencies = [
+ "tcif",
+]
