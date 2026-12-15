@@ -4,3 +4,6 @@ mod encoder;
 
 pub use tcif_object::TCIFObject;
 pub use cell_info::{Cell, CellColor, CellAttribute};
+
+
+pub use encoder::encode;

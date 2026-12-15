@@ -222,32 +222,60 @@ fn encode_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: impl Fn(&Cell,
         pos += count;
     }
 }
+#[inline]
+fn table_index(table: &[Cell], key: &Cell) -> u8 {
+    table.binary_search(key).expect("cell not found in table") as u8
+}
 fn encode_with_table_colors_attributes_characters(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
     let table = hashset_to_vec(table);
-    for entry in table {
+    for entry in &table {
         encode_character(entry.character().unwrap_or(0 as char), output);
         encode_colors(entry.foreground(), entry.background(), flg, output);
         output.push(entry.attribute().get_value());
     }
-    // encode the rest of the cell
+    encode_cells(cells, output, |c, output| {
+        output.push(table_index(&table, c));
+    });
 }
 fn encode_with_table_colors_attributes(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
     let table = hashset_to_vec(table);
-    for entry in table {
+    for entry in &table {
         encode_colors(entry.foreground(), entry.background(), flg, output);
         output.push(entry.attribute().get_value());
     }
-    // encode the rest of the cell
+    encode_cells(cells, output, |c, out| {
+        encode_character(c.character().unwrap_or('\0'), out);
+        let mut k = *c;
+        k.set_character(' ');
+        out.push(table_index(&table, &k));
+    });
 }
 fn encode_with_table_colors(cells: &[Cell], table: &HashSet<Cell>, flg: TCIFFlags, output: &mut Vec<u8>) {
+    let has_attr = flg.contains_one(TCIFFlags::HasAttributes);
     let table = hashset_to_vec(table);
-    for entry in table {
+    for entry in &table {
         encode_colors(entry.foreground(), entry.background(), flg, output);
     }
-    // encode the rest of the cell
+    encode_cells(cells, output, |c, out| {
+        encode_character(c.character().unwrap_or('\0'), out);
+        let mut k = *c;
+        k.set_character(' ');
+        k.set_attribute(CellAttribute::None);
+        out.push(table_index(&table, &k));
+        if has_attr {
+            out.push(c.attribute().get_value());
+        }
+    });
 }
 fn encode_no_table(cells: &[Cell], flg: TCIFFlags, output: &mut Vec<u8>) {
-    // encode the rest of the cell
+    let has_attr = flg.contains_one(TCIFFlags::HasAttributes);
+    encode_cells(cells, output, |c, out| {
+        encode_character(c.character().unwrap_or('\0'), out);
+        encode_colors(c.foreground(), c.background(), flg, out);
+        if has_attr {
+            out.push(c.attribute().get_value());
+        }
+    });
 }
 pub fn encode_into(object: &TCIFObject, output: &mut Vec<u8>) {
     output.clear();
