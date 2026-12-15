@@ -6,6 +6,13 @@ pub struct TCIFObject {
     data: Vec<Cell>
 }
 impl TCIFObject {
+    pub fn new(width: u16, height: u16, fill: Cell) -> Self {
+        Self {
+            width,
+            height,
+            data: vec![fill; width as usize * height as usize],
+        }
+    }
     #[inline(always)]
     pub fn width(&self) -> u16 {
         self.width

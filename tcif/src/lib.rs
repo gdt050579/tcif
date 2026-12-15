@@ -7,3 +7,6 @@ pub use cell_info::{Cell, CellColor, CellAttribute};
 
 
 pub use encoder::encode;
+
+#[cfg(test)]
+mod tests;
