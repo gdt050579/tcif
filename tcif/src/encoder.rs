@@ -176,8 +176,28 @@ fn write_literal(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cel
         }
     }
 }
-fn encode_similar_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {}
-fn encode_differemt_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {}
+fn encode_similar_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {
+    let mut left_to_encode = cells.len();
+    while left_to_encode>0 {
+        let cnt = left_to_encode.min(MAX_COUNT);
+        write_rle_count(output, true, cnt);
+        write_cell(&cells[0], output);
+        left_to_encode -= cnt;
+    }
+}
+fn encode_differemt_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {
+    let mut left_to_encode = cells.len();
+    let mut pos = 0;
+    while left_to_encode>0 {
+        let cnt = left_to_encode.min(MAX_COUNT);
+        write_rle_count(output, false, cnt);
+        for i in 0..cnt {
+            write_cell(&cells[pos+i], output);
+        }
+        left_to_encode -= cnt;
+        pos += cnt;
+    } 
+}
 fn count_similar(cells: &[Cell], start: usize) -> usize {
     let mut pos = start;
     while (pos < cells.len()) && (cells[pos] == cells[start]) {
