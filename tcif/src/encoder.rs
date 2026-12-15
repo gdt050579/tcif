@@ -167,18 +167,9 @@ fn write_rle_count(output: &mut Vec<u8>, repeat: bool, count: usize) {
         output.extend_from_slice(&((count - 128) as u16).to_le_bytes());
     }
 }
-
-fn write_literal(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {
-    for chunk in cells.chunks(MAX_COUNT) {
-        write_rle_count(output, false, chunk.len());
-        for c in chunk {
-            write_cell(c, output);
-        }
-    }
-}
 fn encode_similar_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {
     let mut left_to_encode = cells.len();
-    while left_to_encode>0 {
+    while left_to_encode > 0 {
         let cnt = left_to_encode.min(MAX_COUNT);
         write_rle_count(output, true, cnt);
         write_cell(&cells[0], output);
@@ -188,29 +179,33 @@ fn encode_similar_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl 
 fn encode_differemt_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: &impl Fn(&Cell, &mut Vec<u8>)) {
     let mut left_to_encode = cells.len();
     let mut pos = 0;
-    while left_to_encode>0 {
+    while left_to_encode > 0 {
         let cnt = left_to_encode.min(MAX_COUNT);
         write_rle_count(output, false, cnt);
         for i in 0..cnt {
-            write_cell(&cells[pos+i], output);
+            write_cell(&cells[pos + i], output);
         }
         left_to_encode -= cnt;
         pos += cnt;
-    } 
+    }
 }
 fn count_similar(cells: &[Cell], start: usize) -> usize {
-    let mut pos = start;
+    let mut pos = start + 1;
     while (pos < cells.len()) && (cells[pos] == cells[start]) {
         pos += 1;
     }
-    pos
+    pos - start
 }
 fn count_different(cells: &[Cell], start: usize) -> usize {
     let mut pos = start + 1;
     while (pos < cells.len()) && (cells[pos] != cells[pos - 1]) {
         pos += 1;
     }
-    pos
+    if pos < cells.len() {
+        pos - 1 - start
+    } else {
+        pos - start
+    }
 }
 fn encode_cells(cells: &[Cell], output: &mut Vec<u8>, write_cell: impl Fn(&Cell, &mut Vec<u8>)) {
     let len = cells.len();
