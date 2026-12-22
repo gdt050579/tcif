@@ -126,12 +126,13 @@ tcif_tool help
 | `convert` | Converts another format into TCIF                                             |
 | `export`  | Converts a TCIF file into another format                                      |
 
-Supported formats: **`ans`** (ANSI art). When `--input` / `--output` is missing, the format is
-taken from the file extension.
+Supported formats: **`ans`** (ANSI art) and, for `export`, **`tcif`**. When `--input` / `--output`
+is missing, the format is taken from the file extension.
 
-| Option     | Command | Description                      |
-| ---------- | ------- | -------------------------------- |
-| `--border` | print   | Draw a border around the image   |
+| Option                   | Command | Description                                                    |
+| ------------------------ | ------- | -------------------------------------------------------------- |
+| `--border`               | print   | Draw a border around the image                                 |
+| `--clip:<l,t,r,b>`       | export  | Export only this rectangle (inclusive coordinates)             |
 
 Options for `.ans`:
 

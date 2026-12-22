@@ -27,6 +27,8 @@ COMMANDS:
 FORMATS:
     ans        ANSI art (.ans). Used when --input / --output is missing and the
                file name ends with .ans
+    tcif       TCIF image (.tcif). Used by export when --output is missing and
+               the file name ends with .tcif
 
 OPTIONS (print):
     --border                 Draw a border around the image
@@ -35,6 +37,9 @@ OPTIONS (convert, ans):
     --width:<n>              Width in columns (default: from SAUCE, else 80)
     --encoding:<enc>         cp437 | utf8 | auto (default: auto)
     --ice                    Blink means bright background (default: from SAUCE)
+
+OPTIONS (export):
+    --clip:<l,t,r,b>         Export only this rectangle (inclusive coordinates)
 
 OPTIONS (export, ans):
     --encoding:<enc>         cp437 | utf8 (default: cp437)
@@ -45,12 +50,14 @@ Options can also be written as --name=value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Format {
     Ans,
+    Tcif,
 }
 
 fn parse_format(name: &str) -> Result<Format, String> {
     match name.to_ascii_lowercase().as_str() {
         "ans" | "ansi" => Ok(Format::Ans),
-        _ => Err(format!("unknown format '{name}' (supported: ans)")),
+        "tcif" => Ok(Format::Tcif),
+        _ => Err(format!("unknown format '{name}' (supported: ans, tcif)")),
     }
 }
 
@@ -282,13 +289,50 @@ fn cmd_convert(mut args: Args) -> Result<(), String> {
                 image.height()
             );
         }
+        Format::Tcif => return Err("convert expects another format as input (supported: ans)".to_string()),
     }
     Ok(())
+}
+
+fn parse_clip(value: &str) -> Result<(u16, u16, u16, u16), String> {
+    let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+    let invalid = || format!("invalid clip '{value}' (use --clip:left,top,right,bottom)");
+    if parts.len() != 4 {
+        return Err(invalid());
+    }
+    let mut n = [0u16; 4];
+    for (i, part) in parts.iter().enumerate() {
+        n[i] = part.parse().map_err(|_| invalid())?;
+    }
+    Ok((n[0], n[1], n[2], n[3]))
+}
+
+fn clip_image(image: &tcif::TCIFObject, left: u16, top: u16, right: u16, bottom: u16) -> Result<tcif::TCIFObject, String> {
+    if left > right || top > bottom {
+        return Err(format!("invalid clip {left},{top},{right},{bottom} (left must be <= right and top must be <= bottom)"));
+    }
+    if right >= image.width() || bottom >= image.height() {
+        return Err(format!(
+            "clip {left},{top},{right},{bottom} is outside the image ({} x {})",
+            image.width(),
+            image.height()
+        ));
+    }
+    let width = right - left + 1;
+    let height = bottom - top + 1;
+    let mut clipped = tcif::TCIFObject::new(width, height, tcif::Cell::default());
+    for y in 0..height {
+        for x in 0..width {
+            *clipped.cell_mut(x, y).unwrap() = *image.cell(left + x, top + y).unwrap();
+        }
+    }
+    Ok(clipped)
 }
 
 fn cmd_export(mut args: Args) -> Result<(), String> {
     let format = args.take("output")?;
     let encoding = args.take("encoding")?;
+    let clip = args.take("clip")?;
     args.finish("export", 2)?;
     let (input, output) = (&args.positional[0], &args.positional[1]);
     let format = match format {
@@ -296,6 +340,13 @@ fn cmd_export(mut args: Args) -> Result<(), String> {
         None => format_from_extension(output).ok_or_else(|| format!("can not tell the format of '{output}': use --output:<format>"))?,
     };
     let (_, image) = load_tcif(input)?;
+    let image = match clip {
+        Some(value) => {
+            let (left, top, right, bottom) = parse_clip(&value)?;
+            clip_image(&image, left, top, right, bottom)?
+        }
+        None => image,
+    };
 
     match format {
         Format::Ans => {
@@ -322,6 +373,14 @@ fn cmd_export(mut args: Args) -> Result<(), String> {
                     thousands(stats.unmappable)
                 );
             }
+        }
+        Format::Tcif => {
+            if encoding.is_some() {
+                return Err("option --encoding is only valid when exporting to ans".to_string());
+            }
+            let bytes = tcif::encode(&image);
+            write_file(output, &bytes)?;
+            println!("{input} -> {output} ({} bytes), {} x {}", thousands(bytes.len()), image.width(), image.height());
         }
     }
     Ok(())
