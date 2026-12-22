@@ -112,7 +112,7 @@ for programs that need to render the colors themselves.
 ## Command line tool
 
 ```text
-tcif_tool print   <file.tcif>
+tcif_tool print   <file.tcif> [--border]
 tcif_tool info    <file.tcif>
 tcif_tool convert <input> <file.tcif> [--input:<format>] [options]
 tcif_tool export  <file.tcif> <output> [--output:<format>] [options]
@@ -128,6 +128,10 @@ tcif_tool help
 
 Supported formats: **`ans`** (ANSI art). When `--input` / `--output` is missing, the format is
 taken from the file extension.
+
+| Option     | Command | Description                      |
+| ---------- | ------- | -------------------------------- |
+| `--border` | print   | Draw a border around the image   |
 
 Options for `.ans`:
 

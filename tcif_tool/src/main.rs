@@ -11,7 +11,7 @@ const HELP: &str = "\
 tcif_tool - tools for TCIF (Terminal Cell Image Format) files
 
 USAGE:
-    tcif_tool print   <file.tcif>
+    tcif_tool print   <file.tcif> [--border]
     tcif_tool info    <file.tcif>
     tcif_tool convert <input> <file.tcif> [--input:<format>] [options]
     tcif_tool export  <file.tcif> <output> [--output:<format>] [options]
@@ -27,6 +27,9 @@ COMMANDS:
 FORMATS:
     ans        ANSI art (.ans). Used when --input / --output is missing and the
                file name ends with .ans
+
+OPTIONS (print):
+    --border                 Draw a border around the image
 
 OPTIONS (convert, ans):
     --width:<n>              Width in columns (default: from SAUCE, else 80)
@@ -144,9 +147,50 @@ fn thousands(n: usize) -> String {
 // ----------------------------------------------------------------------------------------
 // commands
 // ----------------------------------------------------------------------------------------
-fn cmd_print(args: Args) -> Result<(), String> {
+fn with_border(image: &tcif::TCIFObject) -> Result<tcif::TCIFObject, String> {
+    let width = image.width();
+    let height = image.height();
+    if width > u16::MAX - 2 || height > u16::MAX - 2 {
+        return Err("image is too large to add a border".to_string());
+    }
+    let fg = tcif::CellColor::Index16(15);
+    let bg = tcif::CellColor::Index16(0);
+    let framed_w = width + 2;
+    let framed_h = height + 2;
+    let mut framed = tcif::TCIFObject::new(framed_w, framed_h, tcif::Cell::new(' ', fg, bg));
+    for x in 0..framed_w {
+        let top = if x == 0 {
+            '┌'
+        } else if x + 1 == framed_w {
+            '┐'
+        } else {
+            '─'
+        };
+        let bottom = if x == 0 {
+            '└'
+        } else if x + 1 == framed_w {
+            '┘'
+        } else {
+            '─'
+        };
+        *framed.cell_mut(x, 0).unwrap() = tcif::Cell::new(top, fg, bg);
+        *framed.cell_mut(x, framed_h - 1).unwrap() = tcif::Cell::new(bottom, fg, bg);
+    }
+    for y in 0..height {
+        *framed.cell_mut(0, y + 1).unwrap() = tcif::Cell::new('│', fg, bg);
+        *framed.cell_mut(framed_w - 1, y + 1).unwrap() = tcif::Cell::new('│', fg, bg);
+        for x in 0..width {
+            *framed.cell_mut(x + 1, y + 1).unwrap() = *image.cell(x, y).unwrap();
+        }
+    }
+    Ok(framed)
+}
+
+fn cmd_print(mut args: Args) -> Result<(), String> {
+    let border = args.take_flag("border")?;
     args.finish("print", 1)?;
     let (_, image) = load_tcif(&args.positional[0])?;
+    let image = if border { with_border(&image)? } else { image };
     let mut out = Vec::with_capacity(image.data().len() * 4);
     ansi_writer::write(&image, ansi_writer::Dialect::Terminal, ansi_writer::Encoding::Utf8, &mut out);
     terminal::enable_ansi();
